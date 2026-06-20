@@ -1,3 +1,5 @@
+import asyncio
+
 from langchain_tavily import TavilySearch
 from langchain.tools import tool
 from langchain_openai import ChatOpenAI
@@ -8,7 +10,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # tool1 do the web search
-web_search = TavilySearch(max_results=1, topic="general")
+web_search = TavilySearch(max_results=5, topic="general")
 
 
 @tool
@@ -57,16 +59,33 @@ app = graph.compile()
 # --chat loop ----
 
 
-if __name__ == "__main__":
+async def chat():
     history = []
-    print("Agent ready. Type 'exit' to quite\n")
+    print("Agent ready. Type 'exit' to quit\n")
 
     while True:
         user_input = input("You: ")
-        if user_input.lower() in ("exit", "quite"):
+        if user_input.lower() in ("exit", "quit"):
             break
         history.append({"role": "user", "content": user_input})
-        result = app.invoke({"messages": history})
-        reply = result["messages"][-1]
-        history.append({"role": "assistant", "content": reply.content})
-        print("Agent:", reply.content, "\n")
+
+        print("Agent: ", end="", flush=True)
+        full_response = ""
+        async for event in app.astream_events(
+            {"messages": history}, version="v2"
+        ):
+            if (
+                event["event"] == "on_chat_model_stream"
+                and event["metadata"].get("langgraph_node") == "agent"
+            ):
+                chunk = event["data"]["chunk"]
+                if chunk.content:
+                    print(chunk.content, end="", flush=True)
+                    full_response += chunk.content
+
+        print("\n")
+        history.append({"role": "assistant", "content": full_response})
+
+
+if __name__ == "__main__":
+    asyncio.run(chat())
